@@ -190,6 +190,11 @@ label.l{display:block;font-size:13px;color:var(--mut);margin:14px 0 6px;font-wei
 .box.warn{background:rgba(250,204,21,.09);border:1px solid rgba(250,204,21,.35);color:#fde68a}
 .box.err{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.4);color:#fecaca}
 .box.ok{background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.35);color:#bbf7d0}
+.unk{margin-top:10px;padding:10px;border-radius:11px;background:rgba(0,0,0,.25)}
+.unk-l{display:flex;justify-content:space-between;gap:8px;font-weight:700;color:#fff}
+.unk-v{color:var(--gold);direction:ltr}
+.unk-g{font-size:12.5px;margin:5px 0 7px;color:#fde68a}
+.unk-s{padding:9px 12px;font-size:15px}
 .box ul{margin:6px 0 0;padding-inline-start:18px}
 .ulist .tm{font-size:12.5px;color:var(--mut);font-weight:700;margin:14px 4px 6px}
 .ulist button{width:100%;display:flex;align-items:center;gap:10px;padding:12px 12px;border-radius:12px;text-align:right;font-size:15.5px}
@@ -630,6 +635,15 @@ function matchName(raw){
   m = NAMEIDX.filter(x => x.n.includes(n) || n.includes(x.n)); if (m.length === 1) return m[0].u;
   return null;
 }
+function lev(a, b){ const m = a.length, n = b.length; if (!m) return n; if (!n) return m; let prev = Array.from({length:n+1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1)); prev = cur; } return prev[n]; }
+const sim = (a, b) => 1 - lev(a, b) / Math.max(a.length, b.length, 1);
+function guessName(raw){
+  const n = norm(raw); if (!n) return null; const toks = n.split(' ');
+  const sc = NAMEIDX.map(x => { const tokScore = toks.reduce((acc, t) => acc + Math.max(0, ...x.t.map(xt => sim(t, xt))), 0) / toks.length; return [x.u, Math.max(sim(n, x.n), tokScore * .95)]; }).sort((a, b) => b[1] - a[1]);
+  if (!sc.length || sc[0][1] < .5) return null;
+  return {id: sc[0][0].id, others: sc.slice(1).filter(x => x[1] >= sc[0][1] - .03).map(x => x[0].name)};
+}
 function parseList(text){
   const res = {push:{}, run:{}, has:{push:false, run:false}, warn:[], unknown:[], ignored:[]};
   let sec = null; const seen = {push:new Set(), run:new Set()};
@@ -642,20 +656,20 @@ function parseList(text){
     if (!sec) { res.warn.push(`שורה לפני כותרת ״שכיבות שמיכה״/״ריצה״ – דילגתי: ${line}`); return; }
     if (!mm) { res.warn.push(`אין תוצאה בשורה: ${line}`); return; }
     const name = line.slice(0, mm.index).replace(/[,:;|\-–\t.]+\s*$/,'').replace(/^\s*\d+[.)]\s*/,'').trim();
-    const u = matchName(name);
-    if (!u) { res.unknown.push(line); return; }
+    const u = matchName(name); const lbl = u ? u.name : name;
     let v;
     if (sec === 'run') {
       let raw = mm[1].replace(/\s/g,''); if (/^\d{3,4}$/.test(raw)) raw = raw.slice(0,-2) + ':' + raw.slice(-2);
       const p = raw.split(/[:.]/);
-      if (p.length !== 2) { res.warn.push(`זמן ריצה לא תקין (צריך דקות:שניות) – ${u.name}: ${mm[1]}`); return; }
+      if (p.length !== 2) { res.warn.push(`זמן ריצה לא תקין (צריך דקות:שניות) – ${lbl}: ${mm[1]}`); return; }
       v = (+p[0])*60 + (+p[1]);
-      if (+p[1] > 59) { res.warn.push(`זמן ריצה לא תקין – ${u.name}: ${mm[1]}`); return; }
-      if (v < 480 || v > 1800) res.warn.push(`זמן חריג – ${u.name}: ${mm[1]} (נשמר, כדאי לבדוק)`);
+      if (+p[1] > 59) { res.warn.push(`זמן ריצה לא תקין – ${lbl}: ${mm[1]}`); return; }
+      if (v < 480 || v > 1800) res.warn.push(`זמן חריג – ${lbl}: ${mm[1]} (נשמר, כדאי לבדוק)`);
     } else {
-      if (/[:.]/.test(mm[1])) { res.warn.push(`מספר שכיבות לא תקין – ${u.name}: ${mm[1]}`); return; }
-      v = +mm[1]; if (v > 150) res.warn.push(`מספר חריג – ${u.name}: ${v} (נשמר, כדאי לבדוק)`);
+      if (/[:.]/.test(mm[1])) { res.warn.push(`מספר שכיבות לא תקין – ${lbl}: ${mm[1]}`); return; }
+      v = +mm[1]; if (v > 150) res.warn.push(`מספר חריג – ${lbl}: ${v} (נשמר, כדאי לבדוק)`);
     }
+    if (!u) { res.unknown.push({line, name, sec, v, guess: guessName(name)}); return; }
     if (exemptIn(u, sec)) { res.ignored.push(`${u.name} (${u.km}) מופיע/ה ב${sec==='run'?'ריצה':'שכיבות שמיכה'} למרות הפטור – התוצאה לא נשמרה`); return; }
     if (seen[sec].has(u.id)) res.warn.push(`${u.name} מופיע/ה פעמיים ב${sec==='run'?'ריצה':'שכיבות'} – נשמרה התוצאה האחרונה`);
     seen[sec].add(u.id); res[sec][u.id] = v;
@@ -688,7 +702,13 @@ function upCheck(){
     h += `<div class="box ok">✓ זוהו ${p.has.push ? `<b>${cP}</b> תוצאות שכיבות שמיכה` : ''}${p.has.push && p.has.run ? ' ו-' : ''}${p.has.run ? `<b>${cR}</b> תוצאות ריצה` : ''}.
       ${p.has.push ? `<br>שכיבות: ${missP} ייחשבו ״לא ביצעו״` : ''}${p.has.run ? `<br>ריצה: ${missR} ייחשבו ״לא ביצעו״` : ''}</div>`;
   }
-  if (p.unknown.length) h += `<div class="box err"><b>שמות שלא זוהו (${p.unknown.length}) – לא יישמרו:</b><ul>${p.unknown.map(x => `<li>${esc(x)}</li>`).join('')}</ul>כדאי לתקן את האיות ולבדוק שוב.</div>`;
+  if (p.unknown.length) {
+    const opts = sel => `<option value="">— לא לשמור —</option>` + TEAMS.map(t => `<optgroup label="${t.name}">` + STAT_USERS.filter(u => u.team === t.id).map(u => `<option value="${u.id}" ${u.id===sel?'selected':''}>${esc(u.name)}${u.km ? ' (' + u.km + ')' : ''}</option>`).join('') + '</optgroup>').join('');
+    h += `<div class="box warn"><b>שמות שלא זוהו (${p.unknown.length}) – בחר למי שייכת כל תוצאה:</b>` + p.unknown.map((x, i) => `<div class="unk">
+      <div class="unk-l"><span>״${esc(x.name || x.line)}״</span><span class="unk-v">${x.sec==='run' ? 'ריצה ' + fmt(x.v) : 'שכיבות ' + x.v}</span></div>
+      ${x.guess ? `<div class="unk-g">🤔 אולי התכוונת ל<b>${esc(U(x.guess.id).name)}</b>? (כבר בחרתי – אפשר לשנות)${x.guess.others.length ? `<br>⚠ שים לב, יכול להיות גם: ${x.guess.others.map(esc).join(', ')}` : ''}</div>` : `<div class="unk-g">לא מצאתי שם דומה – בחר מהרשימה</div>`}
+      <select class="in unk-s" data-unk="${i}">${opts(x.guess && x.guess.id)}</select></div>`).join('') + `</div>`;
+  }
   if (p.ignored.length) h += `<div class="box warn"><b>⚠ שים לב – זה לא אמור לקרות:</b><ul>${p.ignored.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
   if (p.warn.length) h += `<div class="box warn"><ul>${p.warn.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
   const tgt = $('#upTarget').value;
@@ -702,7 +722,11 @@ async function upSave(){
   const tgt = $('#upTarget').value; let t;
   if (tgt === 'new') { const name = $('#upName').value.trim() || `בר אור ${Store.tests.length+1}`; t = {id:uid(), name, date:$('#upDate').value || todayISO(), createdAt:Date.now(), push:{}, run:{}}; }
   else { const o = Store.tests.find(x => x.id === tgt); t = {...o, push:{...(o.push||{})}, run:{...(o.run||{})}}; }
+  const skipped = [];
+  p.unknown.forEach((x, i) => { const sel = document.querySelector(`select[data-unk="${i}"]`); const id = sel && sel.value; if (!id) return; const u = U(id);
+    if (exemptIn(u, x.sec)) { skipped.push(u.name); return; } p[x.sec][u.id] = x.v; });
   if (p.has.push) t.push = p.push; if (p.has.run) t.run = p.run;
+  if (skipped.length) toast(`לא נשמר (פטור/כ״מ): ${skipped.join(', ')}`);
   try { await Store.saveTest(t); ui.testId = t.id; closeModal(); render(); toast('התוצאות נשמרו ✓'); } catch(e) { console.error(e); toast('שמירה נכשלה – בדוק חיבור'); }
 }
 
